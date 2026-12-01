@@ -1,0 +1,14 @@
+{
+  "app.name": "TRL Counter",
+  "app.tagline": "YouTube channel statistics and subscriber tracking",
+  "app.description": "A platform to track public YouTube channel statistics: subscribers, views, and videos, with growth charts and channel comparisons.",
+  "nav.theme.light": "Light mode",
+  "nav.theme.dark": "Dark mode",
+  "status.title": "Project status",
+  "status.phase": "Phase 1",
+  "status.phase.desc": "Project scaffold, base UI, and bilingual light/dark support are in place.",
+  "status.worker.checking": "Checking server connection…",
+  "status.worker.ok": "Server connected",
+  "status.worker.fail": "Could not reach server",
+  "footer.note": "Subscriber counts provided by YouTube are approximate, not real-time."
+}
