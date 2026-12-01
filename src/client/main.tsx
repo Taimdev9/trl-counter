@@ -1,4 +1,4 @@
-import '@fontsource-variable/ibm-plex-sans-arabic';
+import '@fontsource/ibm-plex-sans-arabic';
 import '@fontsource-variable/ibm-plex-sans';
 import './styles/global.css';
 

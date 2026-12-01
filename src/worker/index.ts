@@ -1,7 +1,7 @@
 interface Env {
-  ASSETS: {
-    fetch(request: Request): Promise<Response>;
-  };
+  ASSETS: Fetcher;
+  DB: D1Database;
+  CACHE: KVNamespace;
 }
 
 export default {
@@ -11,7 +11,12 @@ export default {
     if (url.pathname === '/api/health') {
       return Response.json({
         status: 'ok',
-        phase: 1,
+        phase: 2,
+        services: {
+          database: Boolean(env.DB),
+          cache: Boolean(env.CACHE),
+          assets: Boolean(env.ASSETS),
+        },
         timestamp: new Date().toISOString(),
       });
     }
