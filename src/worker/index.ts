@@ -63,6 +63,37 @@ async function saveChannel(channel: Channel, env: Env): Promise<void> {
   await env.DB.batch([upsert, snapshot]);
 }
 
+async function loadChannel(
+  channelId: string,
+  env: Env,
+): Promise<{ channel: Channel | null; cached: boolean }> {
+  const cacheKey = `channel:${channelId}`;
+  const cached = await env.CACHE.get(cacheKey);
+
+  if (cached) {
+    return {
+      channel: JSON.parse(cached) as Channel,
+      cached: true,
+    };
+  }
+
+  const channel = await getChannel(channelId, env);
+
+  if (!channel) {
+    return { channel: null, cached: false };
+  }
+
+  await saveChannel(channel, env);
+
+  await env.CACHE.put(
+    cacheKey,
+    JSON.stringify(channel),
+    { expirationTtl: 1800 },
+  );
+
+  return { channel, cached: false };
+}
+
 function errorResponse(error: unknown): Response {
   const message =
     error instanceof Error ? error.message : 'Internal server error';
@@ -80,7 +111,7 @@ export default {
     if (url.pathname === '/api/health') {
       return json({
         status: 'ok',
-        phase: 4,
+        phase: 5,
         services: {
           database: Boolean(env.DB),
           cache: Boolean(env.CACHE),
@@ -145,7 +176,77 @@ export default {
         });
       }
 
-      // Read channel history from D1
+      // Compare two channels
+      if (url.pathname === '/api/compare') {
+        const idA = url.searchParams.get('a')?.trim() || '';
+        const idB = url.searchParams.get('b')?.trim() || '';
+
+        if (!idA || !idB || idA.length > 100 || idB.length > 100) {
+          return json({
+            error: 'INVALID_CHANNEL_IDS',
+            message: 'Two valid channel IDs are required',
+          }, 400);
+        }
+
+        if (idA === idB) {
+          return json({
+            error: 'SAME_CHANNEL',
+            message: 'Please provide two different channels',
+          }, 400);
+        }
+
+        const [resultA, resultB] = await Promise.all([
+          loadChannel(idA, env),
+          loadChannel(idB, env),
+        ]);
+
+        if (!resultA.channel || !resultB.channel) {
+          return json({
+            error: 'CHANNEL_NOT_FOUND',
+            message: 'One or both channels were not found',
+          }, 404);
+        }
+
+        const channelA = resultA.channel;
+        const channelB = resultB.channel;
+
+        const subscriberA = channelA.subscriberCount;
+        const subscriberB = channelB.subscriberCount;
+
+        const subscriberDifference =
+          subscriberA !== null && subscriberB !== null
+            ? Math.abs(subscriberA - subscriberB)
+            : null;
+
+        const subscriberLeader =
+          subscriberA === null || subscriberB === null
+            ? null
+            : subscriberA > subscriberB
+              ? 'A'
+              : subscriberB > subscriberA
+                ? 'B'
+                : 'tie';
+
+        return json({
+          data: {
+            channelA,
+            channelB,
+            comparison: {
+              subscriberDifference,
+              viewDifference: Math.abs(
+                channelA.viewCount - channelB.viewCount,
+              ),
+              videoDifference: Math.abs(
+                channelA.videoCount - channelB.videoCount,
+              ),
+              subscriberLeader,
+            },
+          },
+          cached: resultA.cached && resultB.cached,
+        });
+      }
+
+      // Read channel history
       const historyMatch = url.pathname.match(
         /^\/api\/channel\/([^/]+)\/history$/,
       );
@@ -169,14 +270,14 @@ export default {
           '365d': 365,
         };
 
-        if (!(range in rangeDays)) {
+        const days = rangeDays[range];
+
+        if (!days) {
           return json({
             error: 'INVALID_RANGE',
             message: 'Supported ranges: 7d, 30d, 90d, 365d',
           }, 400);
         }
-
-        const modifier = `-${rangeDays[range]} days`;
 
         const result = await env.DB.prepare(`
           SELECT
@@ -190,7 +291,7 @@ export default {
                 julianday('now', ?)
           ORDER BY snapshot_fetched_at ASC
           LIMIT 2000
-        `).bind(channelId, modifier).all<ChannelSnapshot>();
+        `).bind(channelId, `-${days} days`).all<ChannelSnapshot>();
 
         return json({
           data: {
@@ -212,36 +313,18 @@ export default {
           }, 400);
         }
 
-        const cacheKey = `channel:${channelId}`;
-        const cached = await env.CACHE.get(cacheKey);
+        const result = await loadChannel(channelId, env);
 
-        if (cached) {
-          return json({
-            data: JSON.parse(cached),
-            cached: true,
-          });
-        }
-
-        const channel = await getChannel(channelId, env);
-
-        if (!channel) {
+        if (!result.channel) {
           return json({
             error: 'CHANNEL_NOT_FOUND',
             message: 'Channel was not found',
           }, 404);
         }
 
-        await saveChannel(channel, env);
-
-        await env.CACHE.put(
-          cacheKey,
-          JSON.stringify(channel),
-          { expirationTtl: 1800 },
-        );
-
         return json({
-          data: channel,
-          cached: false,
+          data: result.channel,
+          cached: result.cached,
         });
       }
 
