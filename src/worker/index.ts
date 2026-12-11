@@ -1,5 +1,5 @@
 import { getChannel, searchChannels } from './youtube';
-import type { Channel } from '../shared/types';
+import type { Channel, ChannelSnapshot } from '../shared/types';
 
 interface Env {
   ASSETS: Fetcher;
@@ -80,7 +80,7 @@ export default {
     if (url.pathname === '/api/health') {
       return json({
         status: 'ok',
-        phase: 3,
+        phase: 4,
         services: {
           database: Boolean(env.DB),
           cache: Boolean(env.CACHE),
@@ -110,6 +110,7 @@ export default {
     }
 
     try {
+      // Search channels
       if (url.pathname === '/api/search') {
         const query = url.searchParams.get('q')?.trim() || '';
 
@@ -144,6 +145,63 @@ export default {
         });
       }
 
+      // Read channel history from D1
+      const historyMatch = url.pathname.match(
+        /^\/api\/channel\/([^/]+)\/history$/,
+      );
+
+      if (historyMatch) {
+        const channelId = decodeURIComponent(historyMatch[1]);
+
+        if (!channelId || channelId.length > 100) {
+          return json({
+            error: 'INVALID_CHANNEL_ID',
+            message: 'A valid channel ID is required',
+          }, 400);
+        }
+
+        const range = url.searchParams.get('range') || '30d';
+
+        const rangeDays: Record<string, number> = {
+          '7d': 7,
+          '30d': 30,
+          '90d': 90,
+          '365d': 365,
+        };
+
+        if (!(range in rangeDays)) {
+          return json({
+            error: 'INVALID_RANGE',
+            message: 'Supported ranges: 7d, 30d, 90d, 365d',
+          }, 400);
+        }
+
+        const modifier = `-${rangeDays[range]} days`;
+
+        const result = await env.DB.prepare(`
+          SELECT
+            subscriber_count AS subscriberCount,
+            view_count AS viewCount,
+            video_count AS videoCount,
+            snapshot_fetched_at AS snapshotFetchedAt
+          FROM snapshots
+          WHERE channel_id = ?
+            AND julianday(snapshot_fetched_at) >=
+                julianday('now', ?)
+          ORDER BY snapshot_fetched_at ASC
+          LIMIT 2000
+        `).bind(channelId, modifier).all<ChannelSnapshot>();
+
+        return json({
+          data: {
+            channelId,
+            range,
+            snapshots: result.results || [],
+          },
+        });
+      }
+
+      // Get channel details
       if (url.pathname === '/api/channel') {
         const channelId = url.searchParams.get('id')?.trim() || '';
 
@@ -173,7 +231,6 @@ export default {
           }, 404);
         }
 
-        // Save only freshly fetched YouTube data.
         await saveChannel(channel, env);
 
         await env.CACHE.put(
